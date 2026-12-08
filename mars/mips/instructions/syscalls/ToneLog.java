@@ -68,6 +68,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          events.clear();
       }
    
+      /** Removes the preview events. */
+       public static synchronized void clearPreview() {
+         preview.clear();
+      }
+   
       /** Returns a copy of the recorded events, in the order they were scheduled. */
        public static synchronized List<Event> getEvents() {
          return new ArrayList<Event>(events);

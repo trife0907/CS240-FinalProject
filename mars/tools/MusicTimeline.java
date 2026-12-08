@@ -82,6 +82,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       private volatile boolean running = false;   // MIPS program executing (from Simulator notices)
       private volatile long pendingSeek = 0;      // song time the next run skips to
       private boolean seekWaiting = false;        // waiting for a stopped run to wind down before seeking
+      private boolean resetWaiting = false;       // waiting for a stopped run to wind down before resetting
       private int seekTicks = 0;
       private MIPSprogram previewed = null;       // program the preview was made from
    
@@ -199,8 +200,24 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          }
       }
    
+      // The tool's Reset: stops the program and puts it back at its start, so
+      // Play starts the song from the beginning, and previews it again.
        protected void reset() {
          ToneLog.clear();
+         ToneLog.clearPreview();
+         previewed = null;   // preview the assembled program again, if there is one
+         pendingSeek = 0;
+         VenusUI gui = Globals.getGui();
+         if (running || seekWaiting) {
+            if (running) 
+               fire(gui.getRunStopAction());
+            seekWaiting = false;
+            resetWaiting = true;
+            seekTicks = 0;
+         } 
+         else if (gui != null && gui.getRunResetAction().isEnabled()) {
+            fire(gui.getRunResetAction());
+         }
          roll.refresh();
       }
    
@@ -215,9 +232,13 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             seekWaiting = false;
             restartRun();
          }
+         if (resetWaiting && !running && ++seekTicks > 2) {
+            resetWaiting = false;
+            fire(gui.getRunResetAction());
+         }
          int status = FileStatus.get();
          boolean paused = status == FileStatus.RUNNABLE && VenusUI.getStarted();
-         if (Globals.program != null && Globals.program != previewed && !running && !seekWaiting
+         if (Globals.program != null && Globals.program != previewed && !running && !seekWaiting && !resetWaiting
             && FileStatus.isAssembled() && (status == FileStatus.TERMINATED || (status == FileStatus.RUNNABLE && !paused))) {
             previewed = Globals.program;
             preview();
@@ -245,7 +266,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // (microseconds) before playing.  A running program is stopped first.
        private void seek(long songTime) {
          VenusUI gui = Globals.getGui();
-         if (gui == null || seekWaiting || !(running || gui.getRunResetAction().isEnabled())) 
+         if (gui == null || seekWaiting || resetWaiting || !(running || gui.getRunResetAction().isEnabled())) 
             return;
          pendingSeek = Math.max(0, songTime);
          if (running) {
@@ -273,6 +294,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // end of the program, at a syscall that needs input or is not supported
       // here, or after a time or step limit, keeping the notes found so far.
        private void preview() {
+         ToneLog.clearPreview();
          if (Globals.getSettings().getDelayedBranchingEnabled()) {
             statusLabel.setText("No preview: turn off delayed branching to see the song before it plays.");
             return;

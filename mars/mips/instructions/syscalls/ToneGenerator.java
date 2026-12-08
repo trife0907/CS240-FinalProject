@@ -118,13 +118,19 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // before a stop may not have started yet; it is silenced when it does.
       private static long lastStart = 0;
    
+      // Synthesizer time at which each pitch stops sounding on each MIDI
+      // channel.  A note goes on a channel where its pitch is not sounding,
+      // so the note-off of an earlier note cannot cut it short.
+      private static final int PERCUSSION_CHANNEL = 9;
+      private static final long[][] busyUntil = new long[16][128];
+   
       // Song clock for the Music Timeline tool.  Song time is microseconds
       // from the start of the run.  In PREVIEW mode notes are only recorded;
       // in SKIP mode they are skipped silently until seekTarget, then played.
       private static final int LIVE = 0, SKIP = 1, PREVIEW = 2;
       private static int mode = LIVE;
       private static long seekTarget = 0;
-      private static long songNext = 0;    // song time of the next note or rest, until songStart is known
+      private static long songNext = 0;    // song time of the next note or rest, as in the preview
       private static final long UNKNOWN = Long.MIN_VALUE;
       private static long songStart = UNKNOWN;  // synthesizer time of song time 0 (may be negative), or UNKNOWN
       private static final java.util.List<long[]> held = new java.util.ArrayList<long[]>();  // {end, pitch, instrument, volume}
@@ -192,7 +198,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                   startSong(start);
                end = start + d;
                nextTime = end;
-               ToneLog.add(start - songStart, end - songStart, 0, 0, true);
+               ToneLog.add(songNext, songNext + d, 0, 0, true);
+               songNext += d;
             }
          }
          if (end < 0) {
@@ -233,9 +240,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             if (songStart == UNKNOWN) 
                startSong(start);
             end = start + d;
-            send(pitch, instrument, volume, start, end);
-            if (wait) 
+            send(pitch, instrument, volume, start, end, songNext);
+            if (wait) {
                nextTime = end;
+               songNext += d;
+            }
          }
          if (wait) {
             try {
@@ -246,19 +255,38 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          }
       }
    
-      // Schedules one note.  Caller holds the class lock.
-       private static void send(int pitch, int instrument, int volume, long start, long end) {
+      // Schedules one note, and records it at song time at, where the preview
+      // has it, even if it starts a little late.  Caller holds the class lock.
+       private static void send(int pitch, int instrument, int volume, long start, long end, long at) {
+         int channel = freeChannel(pitch, start);
          try {
-            receiver.send(new ShortMessage(ShortMessage.PROGRAM_CHANGE, DEFAULT_CHANNEL, instrument, 0), start);
-            receiver.send(new ShortMessage(ShortMessage.NOTE_ON, DEFAULT_CHANNEL, pitch, volume), start);
-            receiver.send(new ShortMessage(ShortMessage.NOTE_OFF, DEFAULT_CHANNEL, pitch, 0), end);
+            receiver.send(new ShortMessage(ShortMessage.PROGRAM_CHANGE, channel, instrument, 0), start);
+            receiver.send(new ShortMessage(ShortMessage.NOTE_ON, channel, pitch, volume), start);
+            receiver.send(new ShortMessage(ShortMessage.NOTE_OFF, channel, pitch, 0), end);
+            busyUntil[channel][pitch] = end;
          } 
              catch (InvalidMidiDataException imde) {
                imde.printStackTrace();
                return;
             }
          lastStart = Math.max(lastStart, start);
-         ToneLog.add(start - songStart, end - songStart, pitch, instrument, false);
+         ToneLog.add(at, at + end - start, pitch, instrument, false);
+      }
+   
+      // Returns the lowest channel (skipping percussion) where the pitch is not
+      // sounding at the given time, or else the one where it ends soonest.
+      // Caller holds the class lock.
+       private static int freeChannel(int pitch, long start) {
+         int best = DEFAULT_CHANNEL;
+         for (int c = 0; c < 16; c++) {
+            if (c == PERCUSSION_CHANNEL) 
+               continue;
+            if (busyUntil[c][pitch] <= start) 
+               return c;
+            if (busyUntil[c][pitch] < busyUntil[best][pitch]) 
+               best = c;
+         }
+         return best;
       }
    
       // Leaves SKIP mode at the seek target.  Caller holds the class lock.
@@ -276,7 +304,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          songStart = start - songNext;
          pausedAt = -1;
          for (long[] h : held) 
-            send((int) h[1], (int) h[2], (int) h[3], start, songStart + h[0]);
+            send((int) h[1], (int) h[2], (int) h[3], start, songStart + h[0], songNext);
          held.clear();
       }
    
@@ -360,16 +388,19 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             if (receiver != null) {
                long now = synth.getMicrosecondPosition();
                try {
-                  receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, DEFAULT_CHANNEL, 123, 0), -1);
-                  if (lastStart > now) 
-                     receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, DEFAULT_CHANNEL, 120, 0), lastStart);
+                  for (int c = 0; c < 16; c++) {
+                     receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, c, 123, 0), -1);
+                     if (lastStart > now) 
+                        receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, c, 120, 0), lastStart);
+                     java.util.Arrays.fill(busyUntil[c], 0);
+                  }
                } 
                    catch (InvalidMidiDataException imde) {
                   }
                if (mode == LIVE && songStart != UNKNOWN) {
                   pausedAt = Math.max(0, now - synth.getLatency() - songStart);
                   ToneLog.cut(pausedAt);
-                  songNext = Math.max(pausedAt, nextTime - songStart);
+                  songNext = Math.max(pausedAt, songNext);
                   songStart = UNKNOWN;
                }
                nextTime = 0;

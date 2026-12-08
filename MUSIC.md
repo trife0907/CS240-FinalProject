@@ -20,7 +20,7 @@ All notes go to one MIDI synthesizer that stays open, and each note is scheduled
 - A `play` also starts when the previous `note` or `rest` ends, together with the `note` that follows it, so `play C4,500` then `note E4,500` sounds as a chord.
 - When the program exits, the last `note` or `rest` is allowed to finish.
 - Stop or Pause silences the music at once.
-- If a `play` note is still sounding, starting the same pitch again can cut the new note short.
+- A note that starts while the same pitch is still sounding (for example from a `play`) goes on another MIDI channel, so the earlier note's end does not cut it short. Up to 15 notes of one pitch can overlap this way; channel 10 (percussion) is not used.
 
 ## Pitch
 
@@ -56,7 +56,7 @@ The 0-127 limit comes from MIDI itself. MARS's MIDI syscalls replace an out-of-r
 - **Seek:** click or drag on the timeline to play from that point. The program restarts and runs silently, at the run speed set in MARS, until the music reaches that point, then plays from there. A note or `play` chord that is sounding at that point plays for the rest of its length.
 - The red playhead follows what is sounding now. With **Follow playhead** checked, the view scrolls to keep it in sight while the program runs. When it is paused or stopped, or with the box unchecked, you can scroll freely.
 - The slider zooms in and out. The time shown at the bottom right is the playhead position and the total length.
-- Played notes clear each time the program runs from its first instruction, or when you click **Reset** in the tool. The tool connects on its own when opened; **Disconnect from MIPS** stops it.
+- Played notes clear each time the program runs from its first instruction. **Reset** in the tool stops the program and puts it back at its start, so Play starts the song from the beginning, then clears the played notes and previews the song again. The tool connects on its own when opened; **Disconnect from MIPS** stops it.
 
 ## Example
 
