@@ -1151,6 +1151,26 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       }
    	
    	/**
+   	 * Return references to the Run menu's Go, Pause, Stop and Reset actions.
+   	 * Needed by the Music Timeline tool's Play, Restart and seek controls.
+   	 */
+       public Action getRunGoAction() {
+         return runGoAction;
+      }
+   
+       public Action getRunPauseAction() {
+         return runPauseAction;
+      }
+   
+       public Action getRunStopAction() {
+         return runStopAction;
+      }
+   
+       public Action getRunResetAction() {
+         return runResetAction;
+      }
+   	
+   	/**
    	 * Have the menu request keyboard focus.  DPS 5-4-10
    	 */
        public void haveMenuRequestFocus() {

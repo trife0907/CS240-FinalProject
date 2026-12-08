@@ -3,6 +3,7 @@
 	
 
    import javax.sound.midi.*;
+   import mars.simulator.Simulator;
 
 
 /*
@@ -102,6 +103,42 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // tone or rest ends.  Later notes start no earlier than this.
       private static long nextTime = 0;
    
+      // Thread currently waiting for a tone or rest to end, if any.  Stopping
+      // the program interrupts it so Stop takes effect at once.
+      private static Thread waiter = null;
+      private static final Object waiterLock = new Object();
+   
+      // Thread that last played a note or rest, and the thread of a run that
+      // was stopped.  A stopped run's thread may reach one more note or rest
+      // before it ends; it is not played, so it cannot delay the next run.
+      private static Thread player = null;
+      private static volatile Thread stopped = null;
+   
+      // Latest start time of a note sent to the synthesizer.  A note sent just
+      // before a stop may not have started yet; it is silenced when it does.
+      private static long lastStart = 0;
+   
+      // Song clock for the Music Timeline tool.  Song time is microseconds
+      // from the start of the run.  In PREVIEW mode notes are only recorded;
+      // in SKIP mode they are skipped silently until seekTarget, then played.
+      private static final int LIVE = 0, SKIP = 1, PREVIEW = 2;
+      private static int mode = LIVE;
+      private static long seekTarget = 0;
+      private static long songNext = 0;    // song time of the next note or rest, until songStart is known
+      private static final long UNKNOWN = Long.MIN_VALUE;
+      private static long songStart = UNKNOWN;  // synthesizer time of song time 0 (may be negative), or UNKNOWN
+      private static final java.util.List<long[]> held = new java.util.ArrayList<long[]>();  // {end, pitch, instrument, volume}
+      private static long pausedAt = -1;   // song time where a stopped or paused run stopped, or -1
+   
+      static {
+         Simulator.getInstance().addStopListener(
+                new Simulator.StopListener() {
+                   public void stopped(Simulator s) {
+                     stopAll();
+                  }
+               });
+      }
+   
       /**
       * Produces a Tone with the specified pitch, duration, and instrument,
       * and volume, and returns immediately.
@@ -126,18 +163,40 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       * up exactly with the notes around it.
       */
        public static void rest(int duration) throws InterruptedException {
+         long d = Math.max(0, duration) * 1000L;
          long end;
          synchronized (ToneGenerator.class) {
+            if (Thread.currentThread() == stopped) 
+               return;
+            if (mode != PREVIEW) 
+               player = Thread.currentThread();
+            if (mode != LIVE) {
+               long songEnd = songNext + d;
+               if (mode == PREVIEW || songEnd <= seekTarget) {
+                  if (mode == PREVIEW) 
+                     ToneLog.addPreview(songNext, songEnd, 0, 0, true);
+                  songNext = songEnd;
+                  return;
+               }
+               // This rest reaches the seek target: play from here on.
+               goLive();
+               d = songEnd - seekTarget;
+            }
             if (receiver == null) {
                end = -1;
+               songNext += d;
             } 
             else {
-               end = Math.max(synth.getMicrosecondPosition(), nextTime) + Math.max(0, duration) * 1000L;
+               long start = Math.max(synth.getMicrosecondPosition(), nextTime);
+               if (songStart == UNKNOWN) 
+                  startSong(start);
+               end = start + d;
                nextTime = end;
+               ToneLog.add(start - songStart, end - songStart, 0, 0, true);
             }
          }
          if (end < 0) {
-            Thread.sleep(duration);
+            Thread.sleep(d / 1000);
          } 
          else {
             waitUntil(end - LOOKAHEAD);
@@ -146,21 +205,35 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    
        private static void playTone(byte pitch, int duration,
                          byte instrument, byte volume, boolean wait) {
+         long d = duration * 1000L;
          long end;
          synchronized (ToneGenerator.class) {
+            if (Thread.currentThread() == stopped) 
+               return;
+            if (mode != PREVIEW) 
+               player = Thread.currentThread();
+            if (mode != LIVE) {
+               long songEnd = songNext + d;
+               if (mode == PREVIEW || songEnd <= seekTarget || (!wait && songNext < seekTarget)) {
+                  if (mode == PREVIEW) 
+                     ToneLog.addPreview(songNext, songEnd, pitch, instrument, false);
+                  else if (songEnd > seekTarget)  // a play note still sounding at the target
+                     held.add(new long[] {songEnd, pitch, instrument, volume});
+                  if (wait) 
+                     songNext = songEnd;
+                  return;
+               }
+               // This note reaches the seek target: play from here on.
+               goLive();
+               d = songEnd - seekTarget;
+            }
             if (!open()) 
                return;
             long start = Math.max(synth.getMicrosecondPosition(), nextTime);
-            end = start + duration * 1000L;
-            try {
-               receiver.send(new ShortMessage(ShortMessage.PROGRAM_CHANGE, DEFAULT_CHANNEL, instrument, 0), start);
-               receiver.send(new ShortMessage(ShortMessage.NOTE_ON, DEFAULT_CHANNEL, pitch, volume), start);
-               receiver.send(new ShortMessage(ShortMessage.NOTE_OFF, DEFAULT_CHANNEL, pitch, 0), end);
-            } 
-                catch (InvalidMidiDataException imde) {
-                  imde.printStackTrace();
-                  return;
-               }
+            if (songStart == UNKNOWN) 
+               startSong(start);
+            end = start + d;
+            send(pitch, instrument, volume, start, end);
             if (wait) 
                nextTime = end;
          }
@@ -173,6 +246,72 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          }
       }
    
+      // Schedules one note.  Caller holds the class lock.
+       private static void send(int pitch, int instrument, int volume, long start, long end) {
+         try {
+            receiver.send(new ShortMessage(ShortMessage.PROGRAM_CHANGE, DEFAULT_CHANNEL, instrument, 0), start);
+            receiver.send(new ShortMessage(ShortMessage.NOTE_ON, DEFAULT_CHANNEL, pitch, volume), start);
+            receiver.send(new ShortMessage(ShortMessage.NOTE_OFF, DEFAULT_CHANNEL, pitch, 0), end);
+         } 
+             catch (InvalidMidiDataException imde) {
+               imde.printStackTrace();
+               return;
+            }
+         lastStart = Math.max(lastStart, start);
+         ToneLog.add(start - songStart, end - songStart, pitch, instrument, false);
+      }
+   
+      // Leaves SKIP mode at the seek target.  Caller holds the class lock.
+       private static void goLive() {
+         mode = LIVE;
+         songNext = seekTarget;
+         songStart = UNKNOWN;
+         open();
+      }
+   
+      // Fixes song time songNext at synthesizer time start.  Play notes started
+      // before a seek target sound for the rest of their length from here.
+      // Caller holds the class lock.
+       private static void startSong(long start) {
+         songStart = start - songNext;
+         pausedAt = -1;
+         for (long[] h : held) 
+            send((int) h[1], (int) h[2], (int) h[3], start, songStart + h[0]);
+         held.clear();
+      }
+   
+      // Starts a new run of the program.  With seekTo > 0, notes and rests
+      // before song time seekTo (microseconds) are skipped silently.
+       static synchronized void beginRun(long seekTo) {
+         mode = seekTo > 0 ? SKIP : LIVE;
+         seekTarget = Math.max(0, seekTo);
+         songNext = 0;
+         songStart = UNKNOWN;
+         pausedAt = -1;
+         held.clear();
+      }
+   
+      // Turns preview mode on or off: notes and rests are recorded with
+      // ToneLog.addPreview but not played, and take no time.
+       static synchronized void setPreview(boolean on) {
+         mode = on ? PREVIEW : LIVE;
+         seekTarget = 0;
+         songNext = 0;
+         songStart = UNKNOWN;
+         pausedAt = -1;
+         held.clear();
+      }
+   
+      // Song time now playing (allowing for the synthesizer's output
+      // latency), or -1 if no note of this run has played yet.  Used by ToneLog.
+       static synchronized long getTime() {
+         if (mode == LIVE && songStart == UNKNOWN) 
+            return pausedAt;
+         if (receiver == null || mode != LIVE) 
+            return -1;
+         return synth.getMicrosecondPosition() - synth.getLatency() - songStart;
+      }
+   
       // Opens the shared synthesizer on first use.  Caller holds the class lock.
        private static boolean open() {
          if (receiver != null) 
@@ -181,6 +320,14 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             synth = MidiSystem.getSynthesizer();
             synth.open();
             receiver = synth.getReceiver();
+            // Keep one message queued far in the future, so the synthesizer
+            // never switches to its idle mode.  Leaving idle mode can delay the
+            // first notes after a pause, which put later notes out of step.
+            try {
+               receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, DEFAULT_CHANNEL, 123, 0), Long.MAX_VALUE / 2);
+            } 
+                catch (InvalidMidiDataException imde) {
+               }
             // Let the last note finish sounding if the program exits right after it.
             Runtime.getRuntime().addShutdownHook(
                   new Thread() {
@@ -202,11 +349,57 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             }
       }
    
-      // Sleeps until the synthesizer's clock reaches the given time.
+      // Called when the user stops or pauses the program: silences the
+      // synthesizer (and any note about to start), marks where the song
+      // stopped, lets the next run start right away, and wakes a waiting
+      // tone or rest.  A paused run resumes at the song time where its next
+      // note or rest was due.
+       private static void stopAll() {
+         synchronized (ToneGenerator.class) {
+            stopped = player;
+            if (receiver != null) {
+               long now = synth.getMicrosecondPosition();
+               try {
+                  receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, DEFAULT_CHANNEL, 123, 0), -1);
+                  if (lastStart > now) 
+                     receiver.send(new ShortMessage(ShortMessage.CONTROL_CHANGE, DEFAULT_CHANNEL, 120, 0), lastStart);
+               } 
+                   catch (InvalidMidiDataException imde) {
+                  }
+               if (mode == LIVE && songStart != UNKNOWN) {
+                  pausedAt = Math.max(0, now - synth.getLatency() - songStart);
+                  ToneLog.cut(pausedAt);
+                  songNext = Math.max(pausedAt, nextTime - songStart);
+                  songStart = UNKNOWN;
+               }
+               nextTime = 0;
+            }
+         }
+         synchronized (waiterLock) {
+            if (waiter != null) 
+               waiter.interrupt();
+         }
+      }
+   
+      // Sleeps until the synthesizer's clock reaches the given time, or until
+      // the program is stopped (InterruptedException).
        private static void waitUntil(long time) throws InterruptedException {
-         long remaining;
-         while ((remaining = time - synth.getMicrosecondPosition()) > 0) {
-            Thread.sleep(Math.max(1, remaining / 1000));
+         synchronized (waiterLock) {
+            waiter = Thread.currentThread();
+         }
+         try {
+            if (Thread.currentThread() == stopped) 
+               throw new InterruptedException();
+            long remaining;
+            while ((remaining = time - synth.getMicrosecondPosition()) > 0) {
+               Thread.sleep(Math.max(1, remaining / 1000));
+            }
+         } 
+         finally {
+            synchronized (waiterLock) {
+               waiter = null;
+               Thread.interrupted(); // clear a stop that arrived just as the wait ended
+            }
          }
       }
    }

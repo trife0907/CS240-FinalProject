@@ -19,6 +19,7 @@ All notes go to one MIDI synthesizer that stays open, and each note is scheduled
 - A `note` returns to your program about 50 ms before it ends, so the next note is ready in time.
 - A `play` also starts when the previous `note` or `rest` ends, together with the `note` that follows it, so `play C4,500` then `note E4,500` sounds as a chord.
 - When the program exits, the last `note` or `rest` is allowed to finish.
+- Stop or Pause silences the music at once.
 - If a `play` note is still sounding, starting the same pitch again can cut the new note short.
 
 ## Pitch
@@ -42,6 +43,20 @@ Invalid note name "Gs9": MIDI pitch 128 is above 127 (highest named note is G9)
 ```
 
 The 0-127 limit comes from MIDI itself. MARS's MIDI syscalls replace an out-of-range pitch with 60.
+
+## Music Timeline tool
+
+**Tools > Music Timeline** shows the music as a piano roll, before and while your program plays it.
+
+- Each row is a pitch (labelled on the left, with `C` rows marked) and each bar is a note, colored by instrument. Notes from `play` overlap the notes around them, so chords stack up.
+- Rests from `rest` appear in the lane at the top, and silent gaps show as empty space.
+- **Preview:** each time you assemble (and when the tool opens on an assembled program), the program is run silently at full speed and the whole song is drawn in dim colors. Notes light up as they play. Output syscalls are skipped during the preview; it stops early, keeping the notes found so far, at a syscall that reads input, after about 3 seconds or 5 million instructions, or at a runtime error. It needs delayed branching turned off. MARS's Reset runs afterwards to put the program back, so "Reset: reset completed" appears in Run I/O.
+- **Play/Pause** runs the program, pauses it, or runs it again from the start once it has finished. **Restart** runs it again from the start. These do the same as the Run menu's Go, Pause and Reset.
+- Pause or Stop silences the music at once and freezes the playhead where it stopped. When you resume, playback picks up at the next note or rest, so the rest of a note cut off by Pause is skipped.
+- **Seek:** click or drag on the timeline to play from that point. The program restarts and runs silently, at the run speed set in MARS, until the music reaches that point, then plays from there. A note or `play` chord that is sounding at that point plays for the rest of its length.
+- The red playhead follows what is sounding now. With **Follow playhead** checked, the view scrolls to keep it in sight while the program runs. When it is paused or stopped, or with the box unchecked, you can scroll freely.
+- The slider zooms in and out. The time shown at the bottom right is the playhead position and the total length.
+- Played notes clear each time the program runs from its first instruction, or when you click **Reset** in the tool. The tool connects on its own when opened; **Disconnect from MIPS** stops it.
 
 ## Example
 
