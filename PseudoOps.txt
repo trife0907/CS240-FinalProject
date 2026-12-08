@@ -570,8 +570,11 @@ s.d $f2,label	lui $1, LH2	sdc1 RG1, LL2($1)	COMPACT	sdc1 RG1, LL2($0)	#Store flo
 s.d $f2,label($t2)	lui $1, LH2	addu $1, $1, RG4	sdc1 RG1, LL2($1)	COMPACT	sdc1 RG1, LL2(RG4)	#Store floating point Double precision : Store 64 bits from $f2 and $f3 register pair to effective memory doubleword address
 s.d $f2,label+100000	lui $1, LHPA	sdc1 RG1, LLP($1)	#Store floating point Double precision : Store 64 bits from $f2 and $f3 register pair to effective memory doubleword address
 s.d $f2,label+100000($t2)	lui $1, LHPA	addu $1, $1, RG6	sdc1 RG1, LLP($1)	#Store floating point Double precision : Store 64 bits from $f2 and $f3 register pair to effective memory doubleword address
+# MUSIC: pitch operand of note/play may be 0-127 or a note name: letter A-G, optional s (sharp) or b (flat), octave 0-9.
+#   C4 = 60 (middle C), Fs3 = 54, Bb2 = 46.  pitch = (octave+1)*12 + offset (C=0 D=2 E=4 F=5 G=7 A=9 B=11, s +1, b -1)
 note 100,100,100,100	ori $4,$0,OP1	ori $5,$0,OP2	ori $6,$0,OP3	ori $7,$0,OP4	ori $2,$0,33	syscall
 rest 100	ori $4,$0,OP1	ori $2,$0,32	syscall
 instrument 100	ori $6,$0,OP1
 volume 100	ori $7,$0,OP1
 note 100,100	ori $4,$0,OP1	ori $5,$0,OP2	ori $2,$0,33	syscall
+play 100,100	ori $4,$0,OP1	ori $5,$0,OP2	ori $2,$0,31	syscall

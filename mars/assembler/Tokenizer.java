@@ -52,6 +52,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       private ErrorList errors;
       private MIPSprogram sourceMIPSprogram;
       private HashMap<String,String> equivalents; // DPS 11-July-2012
+      private boolean resolveNoteNames = true; // false during the .include pre-pass, before .eqv symbols are known
    	// The 8 escaped characters are: single quote, double quote, backslash, newline (linefeed),
    	// tab, backspace, return, form feed.  The characters and their corresponding decimal codes:
       private static final String escapedCharacters = "'\"\\ntbrf0";
@@ -125,7 +126,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          ArrayList<SourceLine> result = new ArrayList<SourceLine>(source.size());
          for (int i=0; i<source.size(); i++) {
             String line = (String) source.get(i);
+            resolveNoteNames = false;
             TokenList tl = tokenizeLine(program, i+1, line, false);
+            resolveNoteNames = true;
             boolean hasInclude = false;
             for (int ii=0; ii<tl.size(); ii++) {
                if (tl.get(ii).getValue().equalsIgnoreCase(Directives.INCLUDE.getName()) 
@@ -534,7 +537,21 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          String value = new String(token, 0, tokenPos);
          if (value.length() > 0 && value.charAt(0)=='\'') value = preprocessCharacterLiteral(value);
          TokenTypes type = TokenTypes.matchTokenType(value);
-         if (type == TokenTypes.ERROR) {
+         // A note name (C4, Fs3, Bb2) in the pitch operand of note/play becomes its MIDI pitch.
+         // Symbols defined with .eqv are left alone so they can still be substituted.
+         if (resolveNoteNames && type == TokenTypes.IDENTIFIER && isPitchOperandSlot(tokenList)
+               && (equivalents == null || !equivalents.containsKey(value))) {
+            try {
+               value = Integer.toString(noteNameToPitch(value));
+               type = TokenTypes.matchTokenType(value);
+            } 
+                catch (IllegalArgumentException e) {
+                  errors.add(new ErrorMessage(program, line, tokenStartPos, 
+                       theLine+"\nInvalid note name \""+value+"\": "+e.getMessage()));
+                  type = TokenTypes.ERROR;
+               }
+         }
+         else if (type == TokenTypes.ERROR) {
             errors.add(new ErrorMessage(program, line, tokenStartPos, 
                        theLine+"\nInvalid language element: "+value));
          }
@@ -545,6 +562,47 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    	
    	
    	
+   // True if the next token added to this list would be the first operand (the pitch)
+   // of a note or play pseudo-op.  Leading labels ("loop:") are skipped.
+       private boolean isPitchOperandSlot(TokenList tokens) {
+         int i = 0;
+         while (i + 1 < tokens.size() && tokens.get(i).getType() == TokenTypes.IDENTIFIER
+                 && tokens.get(i + 1).getType() == TokenTypes.COLON) {
+            i += 2;
+         }
+         if (tokens.size() != i + 1) 
+            return false;
+         String op = tokens.get(i).getValue();
+         return tokens.get(i).getType() == TokenTypes.OPERATOR &&
+                (op.equalsIgnoreCase("note") || op.equalsIgnoreCase("play"));
+      }
+   
+   // Converts a note name to a MIDI pitch: pitch = (octave+1)*12 + offset, so C4 = 60.
+   // Format: letter A-G (either case), optional 's' (sharp) or 'b' (flat), octave 0-9.
+   // Throws IllegalArgumentException with a readable reason if malformed or outside 0-127.
+       static int noteNameToPitch(String name) {
+         int letter = "CDEFGAB".indexOf(Character.toUpperCase(name.charAt(0)));
+         if (letter < 0) 
+            throw new IllegalArgumentException("a note name must start with a letter A-G (e.g. C4, Fs3, Bb2)");
+         int pitchClass = new int[] {0, 2, 4, 5, 7, 9, 11}[letter];
+         int pos = 1;
+         if (pos < name.length() && name.charAt(pos) == 's') {
+            pitchClass++;
+            pos++;
+         }
+         else if (pos < name.length() && name.charAt(pos) == 'b') {
+            pitchClass--;
+            pos++;
+         }
+         String octave = name.substring(pos);
+         if (octave.length() != 1 || !Character.isDigit(octave.charAt(0))) 
+            throw new IllegalArgumentException("expected letter A-G, optional s (sharp) or b (flat), then octave 0-9 (e.g. C4, Fs3, Bb2)");
+         int pitch = (octave.charAt(0) - '0' + 1) * 12 + pitchClass;
+         if (pitch > 127) 
+            throw new IllegalArgumentException("MIDI pitch " + pitch + " is above 127 (highest named note is G9)");
+         return pitch;
+      }
+   
    	// If passed a candidate character literal, attempt to translate it into integer constant.
    	// If the translation fails, return original value.
        private String preprocessCharacterLiteral(String value) {
