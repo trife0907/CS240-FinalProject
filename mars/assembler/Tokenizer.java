@@ -52,7 +52,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       private ErrorList errors;
       private MIPSprogram sourceMIPSprogram;
       private HashMap<String,String> equivalents; // DPS 11-July-2012
-      private boolean resolveNoteNames = true; // false during the .include pre-pass, before .eqv symbols are known
+      private boolean resolveMusicOperands = true; // false during the .include pre-pass, before .eqv symbols are known
    	// The 8 escaped characters are: single quote, double quote, backslash, newline (linefeed),
    	// tab, backspace, return, form feed.  The characters and their corresponding decimal codes:
       private static final String escapedCharacters = "'\"\\ntbrf0";
@@ -126,9 +126,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          ArrayList<SourceLine> result = new ArrayList<SourceLine>(source.size());
          for (int i=0; i<source.size(); i++) {
             String line = (String) source.get(i);
-            resolveNoteNames = false;
+            resolveMusicOperands = false;
             TokenList tl = tokenizeLine(program, i+1, line, false);
-            resolveNoteNames = true;
+            resolveMusicOperands = true;
             boolean hasInclude = false;
             for (int ii=0; ii<tl.size(); ii++) {
                if (tl.get(ii).getValue().equalsIgnoreCase(Directives.INCLUDE.getName()) 
@@ -444,6 +444,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          if (doEqvSubstitutes) {
             result = processEqv(program, lineNum, theLine, result); // DPS 11-July-2012
          }
+         if (resolveMusicOperands) {
+            resolveRhythmicDuration(result);
+         }
          return result;
       }
    
@@ -539,7 +542,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          TokenTypes type = TokenTypes.matchTokenType(value);
          // A note name (C4, Fs3, Bb2) in the pitch operand of note/play becomes its MIDI pitch.
          // Symbols defined with .eqv are left alone so they can still be substituted.
-         if (resolveNoteNames && type == TokenTypes.IDENTIFIER && isPitchOperandSlot(tokenList)
+         if (resolveMusicOperands && type == TokenTypes.IDENTIFIER && isPitchOperandSlot(tokenList)
                && (equivalents == null || !equivalents.containsKey(value))) {
             try {
                value = Integer.toString(noteNameToPitch(value));
@@ -562,19 +565,61 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    	
    	
    	
-   // True if the next token added to this list would be the first operand (the pitch)
-   // of a note or play pseudo-op.  Leading labels ("loop:") are skipped.
-       private boolean isPitchOperandSlot(TokenList tokens) {
+   // Finds the instruction after any leading labels ("loop:").
+       private int instructionIndex(TokenList tokens) {
          int i = 0;
-         while (i + 1 < tokens.size() && tokens.get(i).getType() == TokenTypes.IDENTIFIER
-                 && tokens.get(i + 1).getType() == TokenTypes.COLON) {
+         while (i + 1 < tokens.size() && tokens.get(i + 1).getType() == TokenTypes.COLON) {
             i += 2;
          }
-         if (tokens.size() != i + 1) 
+         return i;
+      }
+
+       private boolean isPitchOperandSlot(TokenList tokens) {
+         int i = instructionIndex(tokens);
+         if (tokens.size() != i + 1)
             return false;
          String op = tokens.get(i).getValue();
          return tokens.get(i).getType() == TokenTypes.OPERATOR &&
                 (op.equalsIgnoreCase("note") || op.equalsIgnoreCase("play"));
+      }
+
+   // After .eqv substitution, send named durations to the rhythm versions of
+   // the pseudo-ops. Their operand counts eighth notes, not milliseconds.
+       private void resolveRhythmicDuration(TokenList tokens) {
+         int i = instructionIndex(tokens);
+         if (i >= tokens.size() || tokens.get(i).getType() != TokenTypes.OPERATOR)
+            return;
+         Token op = tokens.get(i);
+         String name = op.getValue().toLowerCase(Locale.ROOT);
+         int durationIndex;
+         switch (name) {
+            case "note":
+            case "play":
+               durationIndex = i + 2;
+               break;
+            case "rest":
+               durationIndex = i + 1;
+               break;
+            default:
+               return;
+         }
+         if (durationIndex >= tokens.size())
+            return;
+         Token duration = tokens.get(durationIndex);
+         if (duration.getType() != TokenTypes.IDENTIFIER)
+            return;
+         int eighths;
+         switch (duration.getValue().toLowerCase(Locale.ROOT)) {
+            case "eighth":   eighths = 1; break;
+            case "quarter":  eighths = 2; break;
+            case "half":     eighths = 4; break;
+            case "whole":    eighths = 8; break;
+            default: return;
+         }
+         tokens.set(i, new Token(TokenTypes.OPERATOR, name + "_rhythm",
+               op.getSourceMIPSprogram(), op.getSourceLine(), op.getStartPos()));
+         tokens.set(durationIndex, new Token(TokenTypes.INTEGER_5, Integer.toString(eighths),
+               duration.getSourceMIPSprogram(), duration.getSourceLine(), duration.getStartPos()));
       }
    
    // Converts a note name to a MIDI pitch: pitch = (octave+1)*12 + offset, so C4 = 60.

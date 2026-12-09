@@ -299,6 +299,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             statusLabel.setText("No preview: turn off delayed branching to see the song before it plays.");
             return;
          }
+         // A tool opened after playback needs the original PC, memory and tempo.
+         if (FileStatus.get() == FileStatus.TERMINATED)
+            fire(Globals.getGui().getRunResetAction());
          String stopped = null;
          int steps = 0;
          long t0 = System.currentTimeMillis();
@@ -369,9 +372,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          return (service >= 1 && service <= 4) || service == 11 || (service >= 34 && service <= 36);
       }
    
-      // Syscalls run during a preview: memory allocation, time, MIDI and random numbers.
+      // Syscalls run during a preview: memory allocation, time, music and random numbers.
        private static boolean isPreviewService(int service) {
-         return service == 9 || service == 30 || (service >= 31 && service <= 33) || (service >= 40 && service <= 44);
+         return service == 9 || (service >= 30 && service <= 33)
+            || service == 37 || service == 38 || (service >= 40 && service <= 44);
       }
    
        protected void performSpecialClosingDuties() {

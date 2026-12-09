@@ -69,6 +69,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       private static Register programCounter= new Register("pc", 32, Memory.textBaseAddress); 
       private static Register hi= new Register("hi", 33, 0);//this is an internal register with arbitrary number
       private static Register lo= new Register("lo", 34, 0);// this is an internal register with arbitrary number
+      // Internal simulator state, kept here so Reset and Backstep restore it.
+      private static final int MUSIC_TEMPO_REGISTER = 35;
+      private static final Register musicTempo = new Register("musicTempo", MUSIC_TEMPO_REGISTER, 120);
    		 
    
    	/**
@@ -117,7 +120,21 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                	      ? Globals.program.getBackStepper().addRegisterFileRestore(num,lo.setValue(val))
                			: lo.setValue(val);
          }
+         else if (num == MUSIC_TEMPO_REGISTER) {
+            old = musicTempo.setValue(val);
+            if (Globals.getSettings().getBackSteppingEnabled()) {
+               Globals.program.getBackStepper().addRegisterFileRestore(num, old);
+            }
+         }
          return old;
+      }
+
+       public static int getMusicTempo() {
+         return musicTempo.getValue();
+      }
+
+       public static void setMusicTempo(int bpm) {
+         updateRegister(MUSIC_TEMPO_REGISTER, bpm);
       }
    	
    	/**
@@ -301,6 +318,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          initializeProgramCounter(Globals .getSettings().getStartAtMain());// replaces "programCounter.resetValue()", DPS 3/3/09
          hi.resetValue();
          lo.resetValue();
+         musicTempo.resetValue();
       }
       
      /**

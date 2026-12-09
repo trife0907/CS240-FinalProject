@@ -578,3 +578,9 @@ instrument 100	ori $6,$0,OP1
 volume 100	ori $7,$0,OP1
 note 100,100	ori $4,$0,OP1	ori $5,$0,OP2	ori $2,$0,33	syscall
 play 100,100	ori $4,$0,OP1	ori $5,$0,OP2	ori $2,$0,31	syscall
+tempo 100	ori $4,$0,OP1	ori $2,$0,37	syscall	#Set music tempo in beats per minute
+# Internal forms for named durations. Syscall 38 converts eighth-note units in $a0 to milliseconds.
+note_rhythm 100,8,100,100	ori $4,$0,OP2	ori $2,$0,38	syscall	addu $5,$4,$0	ori $4,$0,OP1	ori $6,$0,OP3	ori $7,$0,OP4	ori $2,$0,33	syscall
+note_rhythm 100,8	ori $4,$0,OP2	ori $2,$0,38	syscall	addu $5,$4,$0	ori $4,$0,OP1	ori $2,$0,33	syscall
+play_rhythm 100,8	ori $4,$0,OP2	ori $2,$0,38	syscall	addu $5,$4,$0	ori $4,$0,OP1	ori $2,$0,31	syscall
+rest_rhythm 8	ori $4,$0,OP1	ori $2,$0,38	syscall	ori $2,$0,32	syscall

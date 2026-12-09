@@ -6,10 +6,26 @@ These pseudo-instructions play MIDI notes through MARS's MIDI syscalls.
 |---|---|
 | `instrument i` | Sets the MIDI instrument (0-127) in `$a2`. Later `note`/`play` calls use it. |
 | `volume v` | Sets the MIDI volume (0-127) in `$a3`. Later `note`/`play` calls use it. |
-| `note p,d` | Plays pitch `p` for `d` ms with the current instrument and volume, and waits until it ends (syscall 33). |
+| `tempo BPM` | Sets the tempo for later named durations. Use a whole number from 1 to 65535. The default is 120 BPM. |
+| `note p,d` | Plays pitch `p` for duration `d` with the current instrument and volume, and waits until it ends (syscall 33). |
 | `note p,d,i,v` | Same as above, but sets instrument `i` and volume `v` too. |
-| `play p,d` | Starts pitch `p` for `d` ms and continues immediately, without waiting (syscall 31). |
-| `rest d` | Pauses for `d` ms (syscall 32). |
+| `play p,d` | Starts pitch `p` for duration `d` and continues immediately, without waiting (syscall 31). |
+| `rest d` | Pauses for duration `d` (syscall 32). |
+
+## Tempo and durations
+
+Use a number for milliseconds or a rhythm name for a duration measured in beats. One beat is a quarter note and lasts `60,000 / BPM` milliseconds. MARS rounds named durations to the nearest millisecond. Rhythm names are case-insensitive.
+
+| Duration | Beats | At 120 BPM | At 60 BPM |
+|---|---:|---:|---:|
+| `eighth` | ½ | 250 ms | 500 ms |
+| `quarter` | 1 | 500 ms | 1,000 ms |
+| `half` | 2 | 1,000 ms | 2,000 ms |
+| `whole` | 4 | 2,000 ms | 4,000 ms |
+
+`tempo` takes effect when the program executes it. A branch can skip a tempo change, and a loop can change the tempo each time through. A `play` note keeps the duration it was given when it started. A numeric duration such as `rest 250` always lasts 250 ms. The `tempo` pseudo-instruction uses `$a0` and `$v0` for its syscall.
+
+Reset and Restart restore 120 BPM before running the program again. Preview and Seek execute the program from the beginning, so they apply tempo changes in the same order as playback. Pause and resume keep the current tempo.
 
 ## Timing
 
@@ -34,7 +50,7 @@ A note name is a letter `A`-`G` (either case), then an optional `s` (sharp) or `
 - The highest named note is `G9` (127). Pitches below `C0` (12) can only be written as numbers.
 - A name defined with `.eqv` can also be used as a pitch, for example `.eqv MIDDLE 60` then `note MIDDLE,500`.
 
-Note names only work in the pitch operand of `note` and `play`. Duration, instrument and volume must be numbers.
+Note names work in the pitch operand of `note` and `play`. Instrument and volume use numbers.
 
 A bad note name stops assembly with a clear error, for example:
 
