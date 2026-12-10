@@ -14,6 +14,8 @@
    import mars.mips.hardware.RegisterFile;
    import mars.mips.instructions.BasicInstruction;
    import mars.mips.instructions.syscalls.ToneLog;
+   import mars.mips.instructions.syscalls.SyscallHit;
+   import mars.mips.instructions.syscalls.SyscallLoadSample;
    import mars.simulator.BackStepper;
    import mars.simulator.Simulator;
    import mars.simulator.SimulatorNotice;
@@ -357,10 +359,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          }
          fire(Globals.getGui().getRunResetAction());   // put the program back as it was after assembly
          List<ToneLog.Event> notes = ToneLog.getPreview();
-         long length = 0;
+         long length = ToneLog.getSampleEnd(true);
          for (ToneLog.Event e : notes) 
             length = Math.max(length, e.end);
-         if (notes.isEmpty()) 
+         if (notes.isEmpty() && length == 0)
             statusLabel.setText(stopped == null ? "Preview: no notes found." : "Preview: no notes found (" + stopped + ").");
          else 
             statusLabel.setText("Preview: " + formatTime(length) + (stopped == null ? "" : ", up to where " + stopped) 
@@ -375,7 +377,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // Syscalls run during a preview: memory allocation, time, music and random numbers.
        private static boolean isPreviewService(int service) {
          return service == 9 || (service >= 30 && service <= 33)
-            || service == 37 || service == 38 || (service >= 40 && service <= 44);
+            || service == 37 || service == 38 || (service >= 40 && service <= 44)
+            || service == SyscallLoadSample.NUMBER || service == SyscallHit.NUMBER;
       }
    
        protected void performSpecialClosingDuties() {
@@ -452,7 +455,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             events = ToneLog.getEvents();
             preview = ToneLog.getPreview();
             end = 0;
-            long playedEnd = 0;
+            long playedEnd = ToneLog.getSampleEnd(false);
             lo = 128;
             hi = -1;
             for (ToneLog.Event e : events) {
@@ -462,7 +465,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                   hi = Math.max(hi, e.pitch);
                }
             }
-            end = playedEnd;
+            end = Math.max(playedEnd, ToneLog.getSampleEnd(true));
             for (ToneLog.Event e : preview) {
                end = Math.max(end, e.end);
                if (!e.rest) {
@@ -483,7 +486,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                   hi++;
             }
             long t = ToneLog.getTime();
-            now = (events.isEmpty() || t < 0) ? -1 : Math.min(Math.max(t, 0), playedEnd);
+            now = ((events.isEmpty() && playedEnd == 0) || t < 0) ? -1 : Math.min(Math.max(t, 0), playedEnd);
          
             Dimension size = new Dimension(xOf(end) + 200, RULER + (hi - lo + 1) * ROW + REST_LANE);
             if (!size.equals(getPreferredSize())) {
@@ -595,10 +598,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             g.setColor(new Color(50, 50, 58));
             g.fillRect(vis.x, vis.y, KEY_WIDTH, RULER);
          
-            if (events.isEmpty() && preview.isEmpty()) {
+            if (events.isEmpty() && preview.isEmpty() && end == 0) {
                g.setColor(new Color(170, 170, 180));
                g.setFont(getFont());
-               g.drawString("Assemble or run a program that uses note, play or rest to see it here.", vis.x + KEY_WIDTH + 12, vis.y + RULER + 24);
+               g.drawString("Assemble or run a program that uses note, play, rest or hit to see its timing.", vis.x + KEY_WIDTH + 12, vis.y + RULER + 24);
             }
          }
       

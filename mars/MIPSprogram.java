@@ -4,6 +4,7 @@
    import mars.assembler.*;
    import mars.simulator.*;
    import mars.mips.hardware.*;
+   import mars.mips.instructions.syscalls.ToneLog;
 	
    import java.util.*;
    import java.io.*;
@@ -313,6 +314,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     
        public ErrorList assemble(ArrayList MIPSprogramsToAssemble, boolean extendedAssemblerEnabled,
               boolean warningsAreErrors) throws ProcessingException {
+         ToneLog.resetSamples();
          this.backStepper = null;
          Assembler asm = new Assembler();
          this.machineList = asm.assemble(MIPSprogramsToAssemble, extendedAssemblerEnabled, warningsAreErrors);

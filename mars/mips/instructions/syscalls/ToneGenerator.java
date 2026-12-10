@@ -135,6 +135,23 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       private static long songStart = UNKNOWN;  // synthesizer time of song time 0 (may be negative), or UNKNOWN
       private static final java.util.List<long[]> held = new java.util.ArrayList<long[]>();  // {end, pitch, instrument, volume}
       private static long pausedAt = -1;   // song time where a stopped or paused run stopped, or -1
+
+      private static final int SAMPLE_SLOTS = 16;
+      private static final SamplePlayer.Sample[] samples = new SamplePlayer.Sample[SAMPLE_SLOTS];
+      private static final SamplePlayer.Sample[] previewSamples = new SamplePlayer.Sample[SAMPLE_SLOTS];
+      private static final java.util.List<HeldSample> heldSamples = new java.util.ArrayList<HeldSample>();
+      private static final long clockOrigin = System.nanoTime();
+      private static boolean sampleClock = false;  // A sample can use the song clock without a MIDI device.
+
+      private static final class HeldSample {
+         final SamplePlayer.Sample sample;
+         final long start;
+
+         HeldSample(SamplePlayer.Sample sample, long start) {
+            this.sample = sample;
+            this.start = start;
+         }
+      }
    
       static {
          Simulator.getInstance().addStopListener(
@@ -143,6 +160,74 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                      stopAll();
                   }
                });
+      }
+
+       static void checkSampleSlot(int slot) {
+         if (slot < 0 || slot >= SAMPLE_SLOTS) {
+            throw new IllegalArgumentException("sample slot " + slot + " is outside 0-" + (SAMPLE_SLOTS - 1));
+         }
+      }
+
+       static synchronized void setSample(int slot, SamplePlayer.Sample sample) {
+         (mode == PREVIEW ? previewSamples : samples)[slot] = sample;
+      }
+
+       static synchronized void hitSample(int slot) {
+         checkSampleSlot(slot);
+         SamplePlayer.Sample sample = (mode == PREVIEW ? previewSamples : samples)[slot];
+         if (sample == null) {
+            throw new IllegalArgumentException("sample slot " + slot + " has not been loaded");
+         }
+         if (mode == PREVIEW) {
+            ToneLog.addPreviewSampleEnd(songNext + sample.duration);
+            return;
+         }
+         if (Thread.currentThread() == stopped) {
+            return;
+         }
+         player = Thread.currentThread();
+         if (mode == SKIP && songNext < seekTarget) {
+            if (songNext + sample.duration > seekTarget && heldSamples.size() < SamplePlayer.MAX_VOICES) {
+               heldSamples.add(new HeldSample(sample, songNext));
+            }
+            return;
+         }
+         useSampleClock();
+         if (mode == SKIP) {
+            goLive();
+         }
+         long start = Math.max(clockMicros(), nextTime);
+         if (songStart == UNKNOWN) {
+            startSong(start);
+         }
+         scheduleSample(sample, 0, start);
+      }
+
+       private static void useSampleClock() {
+         if (!sampleClock) {
+            open(false); // Share the MIDI clock when available, even if a hit comes first.
+            sampleClock = true;
+         }
+      }
+
+       private static long fallbackClockMicros() {
+         return (System.nanoTime() - clockOrigin) / 1000;
+      }
+
+       private static synchronized long clockMicros() {
+         return receiver == null ? fallbackClockMicros() : synth.getMicrosecondPosition();
+      }
+
+       private static long outputLatency() {
+         return receiver == null ? 0 : synth.getLatency();
+      }
+
+       private static void scheduleSample(SamplePlayer.Sample sample, long offset, long start) {
+         // The MIDI clock schedules ahead of audible output by the synth's latency.
+         long delay = Math.max(0, start - clockMicros() + outputLatency());
+         if (SamplePlayer.schedule(sample, offset, delay)) {
+            ToneLog.addSampleEnd(songNext + sample.duration - offset);
+         }
       }
    
       /**
@@ -188,12 +273,12 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                goLive();
                d = songEnd - seekTarget;
             }
-            if (receiver == null) {
+            if (receiver == null && !sampleClock) {
                end = -1;
                songNext += d;
             } 
             else {
-               long start = Math.max(synth.getMicrosecondPosition(), nextTime);
+               long start = Math.max(clockMicros(), nextTime);
                if (songStart == UNKNOWN) 
                   startSong(start);
                end = start + d;
@@ -234,13 +319,15 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                goLive();
                d = songEnd - seekTarget;
             }
-            if (!open()) 
+            boolean midiAvailable = open();
+            if (!midiAvailable && !sampleClock)
                return;
-            long start = Math.max(synth.getMicrosecondPosition(), nextTime);
+            long start = Math.max(clockMicros(), nextTime);
             if (songStart == UNKNOWN) 
                startSong(start);
             end = start + d;
-            send(pitch, instrument, volume, start, end, songNext);
+            if (midiAvailable)
+               send(pitch, instrument, volume, start, end, songNext);
             if (wait) {
                nextTime = end;
                songNext += d;
@@ -294,7 +381,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          mode = LIVE;
          songNext = seekTarget;
          songStart = UNKNOWN;
-         open();
+         if (!heldSamples.isEmpty()) {
+            useSampleClock();
+         } else if (!sampleClock) {
+            open(!held.isEmpty());
+         }
       }
    
       // Fixes song time songNext at synthesizer time start.  Play notes started
@@ -303,20 +394,47 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        private static void startSong(long start) {
          songStart = start - songNext;
          pausedAt = -1;
-         for (long[] h : held) 
-            send((int) h[1], (int) h[2], (int) h[3], start, songStart + h[0], songNext);
+         if (receiver != null) {
+            for (long[] h : held)
+               send((int) h[1], (int) h[2], (int) h[3], start, songStart + h[0], songNext);
+         }
          held.clear();
+         for (HeldSample h : heldSamples) {
+            scheduleSample(h.sample, songNext - h.start, start);
+         }
+         heldSamples.clear();
       }
    
       // Starts a new run of the program.  With seekTo > 0, notes and rests
       // before song time seekTo (microseconds) are skipped silently.
        static synchronized void beginRun(long seekTo) {
+         if (sampleClock) {
+            stopAll();
+            sampleClock = false;
+         }
          mode = seekTo > 0 ? SKIP : LIVE;
          seekTarget = Math.max(0, seekTo);
          songNext = 0;
          songStart = UNKNOWN;
          pausedAt = -1;
          held.clear();
+         heldSamples.clear();
+      }
+
+      // A seek can land in a sample tail after the last note or rest.
+       static synchronized void finishRun() {
+         if (Thread.currentThread() != stopped && mode == SKIP && !heldSamples.isEmpty()) {
+            goLive();
+            startSong(clockMicros());
+         }
+      }
+
+       static synchronized void resetSamples() {
+         if (sampleClock || mode == SKIP) {
+            beginRun(0);
+         }
+         java.util.Arrays.fill(samples, null);
+         heldSamples.clear();
       }
    
       // Turns preview mode on or off: notes and rests are recorded with
@@ -328,6 +446,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          songStart = UNKNOWN;
          pausedAt = -1;
          held.clear();
+         heldSamples.clear();
+         java.util.Arrays.fill(previewSamples, null);
       }
    
       // Song time now playing (allowing for the synthesizer's output
@@ -335,19 +455,29 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        static synchronized long getTime() {
          if (mode == LIVE && songStart == UNKNOWN) 
             return pausedAt;
-         if (receiver == null || mode != LIVE) 
+         if ((receiver == null && !sampleClock) || mode != LIVE)
             return -1;
-         return synth.getMicrosecondPosition() - synth.getLatency() - songStart;
+         return clockMicros() - outputLatency() - songStart;
       }
    
       // Opens the shared synthesizer on first use.  Caller holds the class lock.
        private static boolean open() {
+         return open(true);
+      }
+
+       private static boolean open(boolean reportFailure) {
          if (receiver != null) 
             return true;
          try {
             synth = MidiSystem.getSynthesizer();
             synth.open();
             receiver = synth.getReceiver();
+            if (sampleClock && songStart != UNKNOWN) {
+               long shift = synth.getMicrosecondPosition() - fallbackClockMicros();
+               songStart += shift;
+               if (nextTime != 0)
+                  nextTime += shift;
+            }
             // Keep one message queued far in the future, so the synthesizer
             // never switches to its idle mode.  Leaving idle mode can delay the
             // first notes after a pause, which put later notes out of step.
@@ -370,7 +500,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             return true;
          } 
              catch (MidiUnavailableException mue) {
-               mue.printStackTrace();
+               if (reportFailure)
+                  mue.printStackTrace();
+               if (synth != null)
+                  synth.close();
                synth = null;
                receiver = null;
                return false;
@@ -385,6 +518,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        private static void stopAll() {
          synchronized (ToneGenerator.class) {
             stopped = player;
+            if (sampleClock)
+               SamplePlayer.stopAll();
             if (receiver != null) {
                long now = synth.getMicrosecondPosition();
                try {
@@ -397,8 +532,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                } 
                    catch (InvalidMidiDataException imde) {
                   }
+            }
+            if (receiver != null || sampleClock) {
                if (mode == LIVE && songStart != UNKNOWN) {
-                  pausedAt = Math.max(0, now - synth.getLatency() - songStart);
+                  pausedAt = Math.max(0, clockMicros() - outputLatency() - songStart);
                   ToneLog.cut(pausedAt);
                   songNext = Math.max(pausedAt, songNext);
                   songStart = UNKNOWN;
@@ -422,7 +559,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             if (Thread.currentThread() == stopped) 
                throw new InterruptedException();
             long remaining;
-            while ((remaining = time - synth.getMicrosecondPosition()) > 0) {
+            while ((remaining = time - clockMicros()) > 0) {
                Thread.sleep(Math.max(1, remaining / 1000));
             }
          } 

@@ -4,6 +4,7 @@
    import mars.util.*;
    import mars.mips.hardware.*;
    import mars.mips.instructions.*;
+   import mars.mips.instructions.syscalls.ToneLog;
    import java.util.*;
    import javax.swing.*;
    import java.awt.event.*;
@@ -354,6 +355,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                         if (pe.errors() == null) {
                            this.constructReturnReason = NORMAL_TERMINATION;
                            this.done = true;
+                           ToneLog.finishRun();
                            SystemIO.resetFiles(); // close any files opened in MIPS program
                            Simulator.getInstance().notifyObserversOfExecutionStop(maxSteps, pc);
                            return done; // execution completed without error.
@@ -471,6 +473,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
          	// "while" loop contains no "break;" statements.
             this.constructReturnReason = CLIFF_TERMINATION;
             this.done = true;
+            ToneLog.finishRun();
             SystemIO.resetFiles(); // close any files opened in MIPS program
             Simulator.getInstance().notifyObserversOfExecutionStop(maxSteps, pc);
             return done; // true;  // execution completed

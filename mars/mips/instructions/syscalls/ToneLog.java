@@ -56,6 +56,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       private static final int MAX_EVENTS = 20000;
       private static final List<Event> events = new ArrayList<Event>();
       private static final List<Event> preview = new ArrayList<Event>();
+      private static long sampleEnd;
+      private static long previewSampleEnd;
       private static volatile boolean enabled = false;
    
       /** Turns recording on or off. */
@@ -66,11 +68,13 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       /** Removes all recorded events. */
        public static synchronized void clear() {
          events.clear();
+         sampleEnd = 0;
       }
    
       /** Removes the preview events. */
        public static synchronized void clearPreview() {
          preview.clear();
+         previewSampleEnd = 0;
       }
    
       /** Returns a copy of the recorded events, in the order they were scheduled. */
@@ -98,11 +102,38 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
        */
        public static void setPreview(boolean on) {
          if (on) {
-            synchronized (ToneLog.class) {
-               preview.clear();
-            }
+            clearPreview();
          }
          ToneGenerator.setPreview(on);
+      }
+
+      /** Clears loaded samples and silences sample audio when a program is assembled or reset. */
+       public static void resetSamples() {
+         ToneGenerator.resetSamples();
+      }
+
+      /** Resumes a sample tail if a seek reaches program completion. */
+       public static void finishRun() {
+         ToneGenerator.finishRun();
+      }
+
+      /** Lets pending and playing samples finish before command-line MARS exits. */
+       public static void waitForSamples() {
+         SamplePlayer.waitForVoices();
+      }
+
+      /** Latest sample end in the requested view, in song microseconds. */
+       public static synchronized long getSampleEnd(boolean previewMode) {
+         return previewMode ? previewSampleEnd : sampleEnd;
+      }
+
+       static synchronized void addSampleEnd(long end) {
+         if (enabled)
+            sampleEnd = Math.max(sampleEnd, end);
+      }
+
+       static synchronized void addPreviewSampleEnd(long end) {
+         previewSampleEnd = Math.max(previewSampleEnd, end);
       }
    
       /**
@@ -124,6 +155,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // Ends the recorded events at song time t, when the program is stopped
       // or paused, dropping any that had not started.
        static synchronized void cut(long t) {
+         sampleEnd = Math.min(sampleEnd, t);
          for (int i = events.size() - 1; i >= 0; i--) {
             Event e = events.get(i);
             if (e.start >= t) 

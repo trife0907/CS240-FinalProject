@@ -584,3 +584,5 @@ note_rhythm 100,8,100,100	ori $4,$0,OP2	ori $2,$0,38	syscall	addu $5,$4,$0	ori $
 note_rhythm 100,8	ori $4,$0,OP2	ori $2,$0,38	syscall	addu $5,$4,$0	ori $4,$0,OP1	ori $2,$0,33	syscall
 play_rhythm 100,8	ori $4,$0,OP2	ori $2,$0,38	syscall	addu $5,$4,$0	ori $4,$0,OP1	ori $2,$0,31	syscall
 rest_rhythm 8	ori $4,$0,OP1	ori $2,$0,38	syscall	ori $2,$0,32	syscall
+loadsample 100000,label	lui $4,VHL1	ori $4,$4,VL1U	lui $5,LHL	ori $5,$5,LL2U	ori $2,$0,61	syscall	#Load a PCM WAV file from the path at label into a sample slot
+hit 100000	lui $4,VHL1	ori $4,$4,VL1U	ori $2,$0,62	syscall	#Start a loaded sample without waiting

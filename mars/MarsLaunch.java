@@ -3,6 +3,7 @@
    import mars.util.*;
    import mars.mips.dump.*;
    import mars.mips.hardware.*;
+   import mars.mips.instructions.syscalls.ToneLog;
    import mars.simulator.*;
    import java.io.*;
    import java.util.*;
@@ -519,7 +520,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                }
                programRan = true;
                boolean done = code.simulate(maxSteps);
-               if (!done) {
+               if (done) {
+                  ToneLog.waitForSamples();
+               } else {
                   out.println("\nProgram terminated when maximum step limit "+maxSteps+" reached.");
                }
             }

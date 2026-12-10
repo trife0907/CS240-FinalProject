@@ -1,6 +1,6 @@
 # Music pseudo-instructions
 
-These pseudo-instructions play MIDI notes through MARS's MIDI syscalls.
+These pseudo-instructions play MIDI notes and WAV samples through MARS.
 
 | Pseudo-op | What it does |
 |---|---|
@@ -11,6 +11,8 @@ These pseudo-instructions play MIDI notes through MARS's MIDI syscalls.
 | `note p,d,i,v` | Same as above, but sets instrument `i` and volume `v` too. |
 | `play p,d` | Starts pitch `p` for duration `d` and continues immediately, without waiting (syscall 31). |
 | `rest d` | Pauses for duration `d` (syscall 32). |
+| `loadsample slot,path_label` | Loads the WAV at the path stored in a `.asciiz` label into slot 0–15 (syscall 61). |
+| `hit slot` | Schedules a loaded sample and continues immediately (syscall 62). |
 
 ## Tempo and durations
 
@@ -37,6 +39,18 @@ All notes go to one MIDI synthesizer that stays open, and each note is scheduled
 - When the program exits, the last `note` or `rest` is allowed to finish.
 - Stop or Pause silences the music at once.
 - A note that starts while the same pitch is still sounding (for example from a `play`) goes on another MIDI channel, so the earlier note's end does not cut it short. Up to 15 notes of one pitch can overlap this way; channel 10 (percussion) is not used.
+
+## WAV samples
+
+Use **16-bit signed PCM WAV**, mono or stereo, up to 10 seconds and 4 MiB of PCM data per sample. Playback uses the recorded sample rate and level. `instrument`, `volume`, and `tempo` still apply to their respective MIDI or rhythmic operations.
+
+Store the path in a `.asciiz` string. For a path such as `samples/hihat.wav`, put the WAV in a `samples` folder next to the assembly file that contains the `loadsample` instruction. Absolute paths also work. Use forward slashes in the assembly string on Windows.
+
+`loadsample` reads the audio into a slot. Loading the same slot again replaces its contents for future hits. `hit` reuses that audio, and each trigger can overlap earlier hits, including hits from the same slot. There can be up to 32 pending or sounding hits, subject to the audio device's available lines.
+
+Both commands leave the song position unchanged. Consecutive hits and `play` commands share the same musical cue. Use `rest` or `note` to move to the next cue. MIDI and WAV output use separate Java Sound devices, so their audible alignment can vary slightly by setup.
+
+Stop and Pause cancel pending hits and silence playing samples. Reset clears the slots, so the program loads them again on the next run. Samples already triggered can finish after the program exits normally. Music Timeline previews are silent and include sample tails in the total time. When you seek into a sample, playback starts from that point in its recording. The timeline continues to draw only MIDI notes and rests.
 
 ## Pitch
 
